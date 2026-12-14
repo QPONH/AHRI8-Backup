@@ -34,8 +34,8 @@ public sealed class MainForm : Form
     private readonly NumericUpDown imageConcurrency = new() { Minimum = 1, Maximum = 16, Value = 8, Width = 60 };
     private readonly Button loginButton = new() { Text = "登录 / 验证会话", AutoSize = true };
     private readonly Button scanButton = new() { Text = "扫描收藏夹", AutoSize = true };
-    private readonly Button firstPageButton = new() { Text = "扫描并加入第一页作品", AutoSize = true };
-    private readonly Button testButton = new() { Text = "测试下载选中作品", AutoSize = true };
+    private readonly Button settingsButton = new() { Text = "设置", AutoSize = true };
+    private readonly Button testButton = new() { Text = "下载选中作品", AutoSize = true };
     private readonly Button allButton = new() { Text = "并发下载全部", AutoSize = true };
     private readonly Button stopButton = new() { Text = "停止", AutoSize = true, Enabled = false };
     private readonly Button pauseButton = new() { Text = "暂停", AutoSize = true, Enabled = false };
@@ -146,6 +146,7 @@ public sealed class MainForm : Form
 
     // ---- 「检查所有文件」窗口（非模态，可边看边单独下载）----
     private IncompleteWindow? incompleteWindow;
+    private Form? settingsWindow;
 
     private static string SettingsPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AHRI8Backup", "settings.json");
 
@@ -161,7 +162,7 @@ public sealed class MainForm : Form
         // .NET Framework 4.8 的 HttpClient 默认用系统 TLS 策略；显式打开 TLS 1.2 更稳。
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         ApplyTheme(darkMode.Checked);      // 先定好配色，后面创建控件时才能直接用上正确颜色
-        Width = 1250; Height = 980; MinimumSize = new Size(1000, 740);
+        Width = 1100; Height = 820; MinimumSize = new Size(980, 780);
         var handler = new HttpClientHandler { CookieContainer = cookies, AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate, AllowAutoRedirect = true, UseCookies = true };
         http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(60) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36");
@@ -171,33 +172,25 @@ public sealed class MainForm : Form
         // 设置区每行要放下「输入框 + 说明文字」，高度按当前字体推算，高 DPI 下自动放大。
         int inputH = Font.Height + 8;                 // 单行输入框（含边框）
         int hintH = HintFont.Height + 8;              // 说明行
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, (inputH + hintH + 6) * 5));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));   // 命名方式 + 列表翻页
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));   // 按范围 / 本页 / 选中下载
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, (inputH + hintH + 6) * 3));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));   // 命名方式 + 列表翻页
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));   // 按范围 / 本页 / 选中下载
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));   // 识别文件：补写 / 对照 / 重命名
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));   // 三级进度条
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 56));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));   // 三级进度条
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, (Font.Height + 2) * 5 + 8));
         Controls.Add(root);
 
-        var settings = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 5 };
+        var settings = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 3 };
         settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
         settings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         settings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104));
         settings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        // 五行都要显式给样式：缺样式的行会被压成 0 高度，整行控件看不见。
-        for (int i = 0; i < 5; i++) settings.RowStyles.Add(new RowStyle(SizeType.Percent, 20f));
-        AddRow(settings, 0, "站点根地址", Hinted(baseUrl, "站点根地址。换镜像域名时只改这一项：收藏夹地址与作品详情页都由它推导"), "收藏夹地址", Hinted(favoritesUrl, "登录后点站点里的“我的收藏”，把地址栏完整网址复制到这里"));
-        AddRow(settings, 1, "账号 / 邮箱", Hinted(WithToggle(username, rememberText), "站点登录账号或邮箱。只在本次运行用于登录，不会写进日志"), "密码", Hinted(WithToggle(password, rememberPassword), "站点登录密码。勾选右侧“记住密码”才按当前 Windows 用户加密保存在本机"));
-        AddRow(settings, 2, "输出目录", Hinted(output, "每部作品一个子文件夹。目录不可写时程序会给出具体处理建议，不会静默失败"), "", new Label());
-        // 说明文字要放在宽列里，否则会被 106px 的标签列横向截断。
-        settings.Controls.Add(Label("并发作品数"), 0, 3);
-        settings.Controls.Add(Hinted(workConcurrency, "同时处理几部作品（1–6）。每部作品是独立任务，调高更快，也更容易被站点限速", false), 1, 3);
-        settings.Controls.Add(Label("图片并发数"), 2, 3);
-        settings.Controls.Add(Hinted(imageConcurrency, "全部作品合计同时下载几张图（1–16）。图片经常失败时先调低这一项", false), 3, 3);
-        settings.Controls.Add(Hinted(folderButton, "设置文件（首次运行自动创建）：%LocalAppData%\\AHRI8Backup\\settings.json", false), 1, 4);
-        // 深色/浅色开关放在设置区，按钮行留出空间给“暂停”。
+        for (int i = 0; i < 3; i++) settings.RowStyles.Add(new RowStyle(SizeType.Percent, 33.33f));
+        AddRow(settings, 0, "站点根地址", Hinted(baseUrl, "镜像根地址；换域名时修改"), "收藏夹地址", Hinted(favoritesUrl, "粘贴“我的收藏”页面地址"));
+        AddRow(settings, 1, "账号 / 邮箱", Hinted(WithToggle(username, rememberText), "登录账号；可选记住文本"), "密码", Hinted(WithToggle(password, rememberPassword), "登录密码；可选加密记住"));
+        // 深色/浅色开关留在主界面。
         var themeRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new Padding(8, 2, 0, 0) };
         themeRow.Controls.Add(darkMode);
         themeRow.Controls.Add(new Label
@@ -206,15 +199,15 @@ public sealed class MainForm : Form
             AutoSize = true, Font = HintFont,
             ForeColor = Color.FromArgb(0x8A, 0x8A, 0x8A), Margin = new Padding(4, 6, 0, 0),
         });
-        settings.Controls.Add(themeRow, 2, 4); settings.SetColumnSpan(themeRow, 2);
+        settings.Controls.Add(themeRow, 0, 2); settings.SetColumnSpan(themeRow, 4);
         root.Controls.Add(settings, 0, 0);
 
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
-        buttons.Controls.Add(loginButton); buttons.Controls.Add(scanButton); buttons.Controls.Add(firstPageButton);
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoScroll = true, Margin = Padding.Empty, Padding = Padding.Empty };
+        buttons.Controls.Add(loginButton); buttons.Controls.Add(scanButton);
         buttons.Controls.Add(testButton); buttons.Controls.Add(allButton); buttons.Controls.Add(stopButton);
-        buttons.Controls.Add(pauseButton); buttons.Controls.Add(fixButton); buttons.Controls.Add(status);
+        buttons.Controls.Add(pauseButton); buttons.Controls.Add(settingsButton); buttons.Controls.Add(status);
         darkMode.CheckedChanged += (_, _) => { ApplyTheme(darkMode.Checked); SaveSettings(); };
-        fixButton.Click += (_, _) => FixLaunchBlock();
+        settingsButton.Click += (_, _) => ShowSettingsWindow();
         pauseButton.Click += async (_, _) => await TogglePauseAsync();
         checkButton.Click += async (_, _) => await RunAsync(CheckFoldersAsync);
         checkAllButton.Click += (_, _) => OpenIncompleteWindow();
@@ -222,8 +215,6 @@ public sealed class MainForm : Form
         identityButton.Click += async (_, _) => await RunAsync(CreateIdentityFilesAsync);
         updatePositionButton.Click += async (_, _) => await RunAsync(UpdateIdentityPositionsAsync);
         renameFolderButton.Click += async (_, _) => await RunAsync(RenameIdentityFoldersAsync);
-        namingMode.SelectedIndexChanged += (_, _) => { SaveSettings(); ShowPage(currentPage); };
-        existingMode.SelectedIndexChanged += (_, _) => SaveSettings();
         prevPageButton.Click += (_, _) => ShowPage(currentPage - 1);
         nextPageButton.Click += (_, _) => ShowPage(currentPage + 1);
         jumpButton.Click += (_, _) => ShowPage((int)jumpPage.Value);
@@ -233,11 +224,9 @@ public sealed class MainForm : Form
         root.Controls.Add(buttons, 0, 1);
 
         // 命名方式 + 列表翻页（每页 20 条，与站点收藏夹每页数量一致）
-        var browse = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+        var browse = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoScroll = true, Margin = Padding.Empty, Padding = Padding.Empty };
         namingMode.Items.AddRange(new object[] { "页-序号：标题{作者}{页,序}", "倒序编号：最后一本为 1" });
         namingMode.SelectedIndex = loadedNamingMode;
-        browse.Controls.Add(new Label { Text = "命名方式", AutoSize = true, Margin = new Padding(0, 8, 4, 0) });
-        browse.Controls.Add(namingMode);
         browse.Controls.Add(new Label { Text = "列表翻页", AutoSize = true, Margin = new Padding(18, 8, 4, 0) });
         browse.Controls.Add(prevPageButton);
         browse.Controls.Add(pageInfo);
@@ -245,14 +234,13 @@ public sealed class MainForm : Form
         browse.Controls.Add(new Label { Text = "跳到", AutoSize = true, Margin = new Padding(12, 8, 2, 0) });
         browse.Controls.Add(jumpPage);
         browse.Controls.Add(jumpButton);
-        browse.Controls.Add(new Label { Text = "已存在文件夹", AutoSize = true, Margin = new Padding(18, 8, 4, 0) });
+        
         existingMode.Items.AddRange(new object[] { "补全缺失的图片", "忽略整个作品", "逐个询问我" });
         existingMode.SelectedIndex = loadedExistingMode;
-        browse.Controls.Add(existingMode);
         root.Controls.Add(browse, 0, 2);
 
         // 按本页 / 选中 / 序号范围下载
-        var batch = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+        var batch = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoScroll = true, Margin = Padding.Empty, Padding = Padding.Empty };
         batch.Controls.Add(downloadPageButton);
         batch.Controls.Add(downloadSelectedButton);
         batch.Controls.Add(new Label { Text = "序号范围", AutoSize = true, Margin = new Padding(18, 8, 4, 0) });
@@ -263,31 +251,28 @@ public sealed class MainForm : Form
         batch.Controls.Add(checkButton);
         batch.Controls.Add(checkAllButton);
         batch.Controls.Add(cleanExtraButton);
-        batch.Controls.Add(new Label
-        {
-            Text = "序号见首列；范围默认=当前页",
-            AutoSize = true, Font = HintFont, ForeColor = Color.FromArgb(0x8A, 0x8A, 0x8A), Margin = new Padding(14, 10, 0, 0),
-        });
         root.Controls.Add(batch, 0, 3);
 
         // 作品识别文件：补写 → 对照更新位置 → 更新文件夹序号
-        var identityRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+        var identityRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoScroll = true, Margin = Padding.Empty, Padding = Padding.Empty };
         identityRow.Controls.Add(identityButton);
         identityRow.Controls.Add(updatePositionButton);
         identityRow.Controls.Add(renameFolderButton);
         identityRow.Controls.Add(new Label
         {
-            Text = "识别文件 work-id.json = 漫画编号 + 收藏夹位置；先补写 → 对照更新位置（缺失作品一万起编号）→ 更新文件夹序号",
+            Text = "work-id：补写 → 对照位置 → 更新文件夹序号",
             AutoSize = true, Font = HintFont, ForeColor = Color.FromArgb(0x8A, 0x8A, 0x8A), Margin = new Padding(14, 10, 0, 0),
         });
         root.Controls.Add(identityRow, 0, 4);
 
         // 三级进度条
-        var progressRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
+        var progressRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, AutoScroll = true, Margin = Padding.Empty, Padding = Padding.Empty };
         progressRow.Controls.Add(fileBar); progressRow.Controls.Add(fileText);
         progressRow.Controls.Add(workBar); progressRow.Controls.Add(workText);
         progressRow.Controls.Add(totalBar); progressRow.Controls.Add(totalText);
         root.Controls.Add(progressRow, 0, 5);
+        BuildSettingsWindow();
+        WireBackgroundFocusClear(this);
         progressTimer.Tick += (_, _) => RefreshProgress();
 
         list.Columns.Add("序号", 70); list.Columns.Add("作品标题", 220); list.Columns.Add("ID", 76); list.Columns.Add("状态", 122); list.Columns.Add("作品地址", 500);
@@ -298,8 +283,12 @@ public sealed class MainForm : Form
 
         loginButton.Click += async (_, _) => await RunAsync(LoginAsync);
         scanButton.Click += async (_, _) => await RunAsync(ScanFavoritesAsync);
-        firstPageButton.Click += async (_, _) => await RunAsync(ScanFirstPageAsync);
-        testButton.Click += async (_, _) => await RunAsync(async ct => { var w = SelectedWork(); if (w is null) { Log("请先选择一部作品。"); return; } await DownloadWorkAsync(w, ct); });
+        testButton.Click += async (_, _) => await RunAsync(async ct =>
+        {
+            var selected = SelectedWorks().ToList();
+            if (selected.Count == 0) { Log("请先选择作品。"); return; }
+            await DownloadWorksAsync(selected, ct);
+        });
         allButton.Click += async (_, _) => await RunAsync(ct => DownloadWorksAsync(works.ToArray(), ct));
         stopButton.Click += (_, _) => activeCts?.Cancel();
         folderButton.Click += (_, _) =>
@@ -307,7 +296,10 @@ public sealed class MainForm : Form
             using var d = new FolderBrowserDialog { SelectedPath = Directory.Exists(output.Text) ? output.Text : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) };
             if (d.ShowDialog(this) == DialogResult.OK) output.Text = d.SelectedPath;
         };
-        foreach (var box in new[] { baseUrl, favoritesUrl, username, password, output }) box.Validated += (_, _) => SaveSettings();
+        foreach (var box in new[] { baseUrl, favoritesUrl, username, password }) box.TextChanged += (_, _) => SaveSettings();
+        output.TextChanged += (_, _) => SaveSettings();
+        workConcurrency.ValueChanged += (_, _) => SaveSettings();
+        imageConcurrency.ValueChanged += (_, _) => SaveSettings();
         rememberText.CheckedChanged += (_, _) => SaveSettings();
         rememberPassword.CheckedChanged += (_, _) => SaveSettings();
         FormClosing += (_, _) => { SaveSettings(); activeCts?.Cancel(); http.Dispose(); imageGate.Dispose(); };
@@ -360,6 +352,59 @@ public sealed class MainForm : Form
     {
         t.Controls.Add(Label(l1), 0, row); t.Controls.Add(c1, 1, row);
         t.Controls.Add(Label(l2), 2, row); t.Controls.Add(c2, 3, row);
+    }
+
+    private void BuildSettingsWindow()
+    {
+        settingsWindow = new Form
+        {
+            Text = "AHRI8 设置", StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false,
+            ClientSize = new Size(620, 390), ShowInTaskbar = false, BackColor = colForm,
+        };
+        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 7, Padding = new Padding(16), AutoScroll = true };
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < 7; i++) table.RowStyles.Add(new RowStyle(SizeType.Percent, 14.28f));
+        table.Controls.Add(Label("输出目录"), 0, 0);
+        var outputPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+        output.Width = 320; folderButton.Margin = new Padding(4, 0, 0, 0);
+        outputPanel.Controls.Add(output); outputPanel.Controls.Add(folderButton);
+        table.Controls.Add(outputPanel, 1, 0);
+        table.Controls.Add(Label("并发作品数"), 0, 1); table.Controls.Add(workConcurrency, 1, 1);
+        table.Controls.Add(Label("图片并发数"), 0, 2); table.Controls.Add(imageConcurrency, 1, 2);
+        table.Controls.Add(Label("命名方式"), 0, 3); table.Controls.Add(namingMode, 1, 3);
+        table.Controls.Add(Label("已存在文件夹"), 0, 4); table.Controls.Add(existingMode, 1, 4);
+        table.Controls.Add(Label("启动修复"), 0, 5); table.Controls.Add(fixButton, 1, 5);
+        var close = new Button { Text = "关闭", AutoSize = true, Anchor = AnchorStyles.Right };
+        close.Click += (_, _) => settingsWindow.Hide();
+        table.Controls.Add(close, 1, 6);
+        settingsWindow.Controls.Add(table);
+        settingsWindow.FormClosing += (_, e) => { e.Cancel = true; settingsWindow.Hide(); };
+        namingMode.SelectedIndexChanged += (_, _) => { SaveSettings(); ShowPage(currentPage); };
+        existingMode.SelectedIndexChanged += (_, _) => SaveSettings();
+        fixButton.Click += (_, _) => FixLaunchBlock();
+        WireBackgroundFocusClear(settingsWindow);
+    }
+
+    private void ShowSettingsWindow()
+    {
+        if (settingsWindow is null || settingsWindow.IsDisposed) BuildSettingsWindow();
+        settingsWindow!.Show(this);
+        settingsWindow.BringToFront();
+    }
+
+    private void WireBackgroundFocusClear(Control parent)
+    {
+        if (parent is Panel or TableLayoutPanel or FlowLayoutPanel or Form)
+            parent.MouseDown += (_, _) =>
+            {
+                Control host = parent;
+                while (host.Parent is not null) host = host.Parent;
+                if (host is Form form) form.ActiveControl = null;
+            };
+        foreach (Control child in parent.Controls)
+            if (child is Panel or TableLayoutPanel or FlowLayoutPanel) WireBackgroundFocusClear(child);
     }
 
     private static Control WithToggle(Control input, CheckBox toggle)
@@ -656,11 +701,13 @@ public sealed class MainForm : Form
 
     private void SetBusy(bool busy)
     {
-        loginButton.Enabled = scanButton.Enabled = firstPageButton.Enabled = testButton.Enabled = allButton.Enabled = folderButton.Enabled = !busy;
+        loginButton.Enabled = scanButton.Enabled = testButton.Enabled = allButton.Enabled = folderButton.Enabled = settingsButton.Enabled = !busy;
         downloadPageButton.Enabled = downloadSelectedButton.Enabled = downloadRangeButton.Enabled = fixButton.Enabled = !busy;
         identityButton.Enabled = updatePositionButton.Enabled = renameFolderButton.Enabled = !busy;
         stopButton.Enabled = busy;
         pauseButton.Enabled = busy;
+        fixButton.Enabled = !busy;
+        if (settingsWindow is not null) settingsWindow.Enabled = !busy;
         pauseButton.Text = "暂停";
     }
 
@@ -883,11 +930,13 @@ public sealed class MainForm : Form
             darkMode.Checked = saved.DarkMode;
             loadedNamingMode = saved.NamingMode == 1 ? 1 : 0;
             loadedExistingMode = saved.ExistingMode is >= 0 and <= 2 ? saved.ExistingMode : 0;
+            if (!string.IsNullOrWhiteSpace(saved.BaseUrl)) baseUrl.Text = saved.BaseUrl;
+            if (!string.IsNullOrWhiteSpace(saved.FavoritesUrl)) favoritesUrl.Text = saved.FavoritesUrl;
+            if (saved.OutputDirectory is not null) output.Text = saved.OutputDirectory;
+            workConcurrency.Value = Math.Max(workConcurrency.Minimum, Math.Min(workConcurrency.Maximum, saved.WorkConcurrency));
+            imageConcurrency.Value = Math.Max(imageConcurrency.Minimum, Math.Min(imageConcurrency.Maximum, saved.ImageConcurrency));
             if (saved.RememberText)
             {
-                if (!string.IsNullOrWhiteSpace(saved.BaseUrl)) baseUrl.Text = saved.BaseUrl;
-                if (!string.IsNullOrWhiteSpace(saved.FavoritesUrl)) favoritesUrl.Text = saved.FavoritesUrl;
-                if (saved.OutputDirectory is not null) output.Text = saved.OutputDirectory;
                 if (saved.Username is not null) username.Text = saved.Username;
             }
             if (saved.RememberPassword && !string.IsNullOrWhiteSpace(saved.ProtectedPassword))
@@ -911,9 +960,11 @@ public sealed class MainForm : Form
                 DarkMode = darkMode.Checked,
                 NamingMode = Math.Max(0, namingMode.SelectedIndex),
                 ExistingMode = Math.Max(0, existingMode.SelectedIndex),
+                WorkConcurrency = (int)workConcurrency.Value,
+                ImageConcurrency = (int)imageConcurrency.Value,
                 BaseUrl = rememberText.Checked ? baseUrl.Text : null,
                 FavoritesUrl = rememberText.Checked ? favoritesUrl.Text : null,
-                OutputDirectory = rememberText.Checked ? output.Text : null,
+                OutputDirectory = output.Text,
                 Username = rememberText.Checked ? username.Text : null,
                 ProtectedPassword = rememberPassword.Checked && password.Text.Length > 0 ? ProtectPassword(password.Text) : null
             };
@@ -1006,6 +1057,9 @@ public sealed class MainForm : Form
     // ---------------- 扫描 ----------------
     private async Task ScanFavoritesAsync(CancellationToken ct)
     {
+        scanComplete = false;
+        ReplaceWorkList(Array.Empty<Work>());
+        status.Text = "扫描中";
         var start = favoritesUrl.Text.Trim();
         if (!Uri.TryCreate(start, UriKind.Absolute, out var startUri)) throw new InvalidOperationException("收藏夹地址无效。");
 
@@ -1038,7 +1092,9 @@ public sealed class MainForm : Form
             foreach (var w in pageWorks) if (!all.ContainsKey(w.Id)) all[w.Id] = w;
             int added = all.Count - before;
             emptyPages = added == 0 ? emptyPages + 1 : 0;
-            Log($"收藏页 {pageNo}：本页新增 {added} 部，识别到作品链接 {candidateLinks} 个，本页去重 {pageWorks.Count} 部，累计 {all.Count} 部。");
+            Log($"收藏页 {pageNo}：新增 {added} 部，唯一作品链接 {candidateLinks} 个，累计 {all.Count} 部。");
+            ReplaceWorkList(all.Values);
+            status.Text = $"已扫 {pages} 页 · {all.Count} 部";
 
             if (added == 0 && candidateLinks == 0)
             {
@@ -1060,7 +1116,6 @@ public sealed class MainForm : Form
             if (pages % 20 == 0) await Task.Delay(200, ct);
         }
 
-        ReplaceWorkList(all.Values);
         scanComplete = true;
         status.Text = $"发现 {all.Count} 部";
         Log($"扫描完成：{pages} 个收藏页，发现 {all.Count} 部作品。请先核对数量和标题。");
@@ -1084,7 +1139,7 @@ public sealed class MainForm : Form
         var pageWorks = ParseWorkList(page.Html, page.FinalUrl, 1, cipher, out var candidateLinks);
         var doc = Parse(page.Html);
         var pageTitle = Clean(doc.DocumentNode.SelectSingleNode("//title")?.InnerText ?? "");
-        Log($"第一页扫描结果：识别到 {candidateLinks} 个作品链接，去重后 {pageWorks.Count} 部。页面标题='{pageTitle}'；最终地址={page.FinalUrl}；包含登录表单={HasPasswordForm(page.Html)}。");
+        Log($"第一页扫描结果：唯一作品链接 {candidateLinks} 个，识别作品 {pageWorks.Count} 部。页面标题='{pageTitle}'；最终地址={page.FinalUrl}；包含登录表单={HasPasswordForm(page.Html)}。");
         foreach (var item in pageWorks.Take(10)) Log($"样本：{item.Title} (ID={item.Id})");
 
         if (pageWorks.Count == 0)
@@ -1118,7 +1173,7 @@ public sealed class MainForm : Form
             var id = q["ID"] ?? q["id"];
             if (string.IsNullOrWhiteSpace(id)) id = Regex.Match(href, @"(?:\?|&)ID=(\d+)", RegexOptions.IgnoreCase).Groups[1].Value;
             if (string.IsNullOrWhiteSpace(id) || !Regex.IsMatch(id, @"^\d+$")) continue;
-            candidateLinks++;
+            candidateLinks = seen.Count + (seen.Contains(id) ? 0 : 1);
             if (!seen.Add(id) || found.ContainsKey(id)) continue;
             var (title, authors) = SplitTitleAndAuthors(ExtractWorkTitle(a, id, cipher));
             found[id] = new Work(id, title, authors, workUri.ToString(), pageNo, seen.Count);
@@ -1874,6 +1929,15 @@ public sealed class MainForm : Form
                 if (!Regex.IsMatch(filename, @"^[A-Za-z0-9._-]+$") || !Regex.IsMatch(extension, @"^[A-Za-z0-9]+$")) continue;
                 var relativeFolder = JsonText(item, "ext_path_folder").Replace('\\', '/').Trim('/');
                 if (relativeFolder.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries).Any(x => x is "." or "..")) continue;
+                // 新版 read_online_v2.js 会在浏览器端给旧清单补上 CDN 分桶路径：
+                // /{向上取整到千位的 comic_id}/d-{comic_id}/。直连下载没有 JS，需在这里复现。
+                // 例如 comic_id=193789 -> /194000/d-193789/。
+                if (relativeFolder.Length == 0 &&
+                    long.TryParse(JsonText(item, "comic_id"), out var comicId) && comicId > 0)
+                {
+                    long bucket = ((comicId - 1) / 1000 + 1) * 1000;
+                    relativeFolder = bucket.ToString() + "/d-" + comicId.ToString();
+                }
                 var relative = (relativeFolder.Length == 0 ? "" : relativeFolder + "/") + filename;
                 if (!filename.EndsWith("_w1100." + extension, StringComparison.OrdinalIgnoreCase)) relative += "_w1100." + extension;
                 if (!Uri.TryCreate(imageRoot, relative, out var imageUri) || imageUri.Scheme is not ("http" or "https")) continue;
@@ -2405,7 +2469,7 @@ public sealed class MainForm : Form
 
     private sealed record ScriptImage(int Page, string Url);
     private sealed record Work(string Id, string Title, List<string> Authors, string Url, int FavoritePage, int FavoritePosition);
-    private sealed class RememberedSettings { public bool RememberText { get; set; } public bool RememberPassword { get; set; } public bool DarkMode { get; set; } = true; public int NamingMode { get; set; } public int ExistingMode { get; set; } public string? BaseUrl { get; set; } public string? FavoritesUrl { get; set; } public string? OutputDirectory { get; set; } public string? Username { get; set; } public string? ProtectedPassword { get; set; } }
+    private sealed class RememberedSettings { public bool RememberText { get; set; } public bool RememberPassword { get; set; } public bool DarkMode { get; set; } = true; public int NamingMode { get; set; } public int ExistingMode { get; set; } public int WorkConcurrency { get; set; } = 3; public int ImageConcurrency { get; set; } = 8; public string? BaseUrl { get; set; } public string? FavoritesUrl { get; set; } public string? OutputDirectory { get; set; } public string? Username { get; set; } public string? ProtectedPassword { get; set; } }
     private sealed class Manifest { public string WorkId { get; set; } = ""; public string Title { get; set; } = ""; public List<string> Authors { get; set; } = new(); public int FavoritePage { get; set; } public int FavoritePosition { get; set; } public string WorkUrl { get; set; } = ""; public string ReaderUrl { get; set; } = ""; public int ImageCount { get; set; } public string UpdatedAt { get; set; } = ""; public List<Entry> Images { get; set; } = new(); }
     private sealed class Entry { public int Page { get; set; } public string Url { get; set; } = ""; public string File { get; set; } = ""; public string Status { get; set; } = ""; public long? Bytes { get; set; } }
 
